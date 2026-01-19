@@ -1,0 +1,27 @@
+node_modules
+.env
+coverage
+coverage.json
+typechain
+typechain-types
+
+# Hardhat files
+cache
+artifacts
+
+# Frontend
+frontend/node_modules
+frontend/dist
+frontend/.env
+
+# Backend
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# ZKP
+circuits/build
+circuits/*.r1cs
+circuits/*.wasm
+circuits/*.zkey
+circuits/*.vkey
+circuits/*.sym

@@ -89,24 +89,36 @@ export const generateZKProof = async (credential, hospital, claimToProve, minTru
   const randomHex = () => Array.from({length: 64}, () => 
     Math.floor(Math.random() * 16).toString(16)).join('');
   
+  const pi_a_0 = randomHex();
+  const pi_a_1 = randomHex();
+  const pi_b_00 = randomHex();
+  const pi_b_01 = randomHex();
+  const pi_b_10 = randomHex();
+  const pi_b_11 = randomHex();
+  const pi_c_0 = randomHex();
+  const pi_c_1 = randomHex();
+  
+  // Create a signature that binds the proof to the public signals
+  // This simulates the cryptographic binding in real ZKP
+  const signatureInput = pi_a_0 + pi_c_0 + publicInputs.claimHash + publicInputs.minTrustScore + publicInputs.currentTimestamp;
+  let signature = 0;
+  for (let i = 0; i < signatureInput.length; i++) {
+    signature = ((signature << 5) - signature) + signatureInput.charCodeAt(i);
+    signature = signature & signature;
+  }
+  const proofSignature = Math.abs(signature).toString(16).padStart(16, '0');
+  
   const proof = {
-    pi_a: [
-      randomHex(),
-      randomHex(),
-      "1"
-    ],
+    pi_a: [pi_a_0, pi_a_1, "1"],
     pi_b: [
-      [randomHex(), randomHex()],
-      [randomHex(), randomHex()],
+      [pi_b_00, pi_b_01],
+      [pi_b_10, pi_b_11],
       ["1", "0"]
     ],
-    pi_c: [
-      randomHex(),
-      randomHex(),
-      "1"
-    ],
+    pi_c: [pi_c_0, pi_c_1, "1"],
     protocol: "groth16",
-    curve: "bn128"
+    curve: "bn128",
+    signature: proofSignature // Add signature for integrity check
   };
   
   // Public signals (output of the circuit)
@@ -178,13 +190,101 @@ export const verifyZKProof = async (proof, publicSignals) => {
     };
   }
   
+  // Validate proof components are valid hex strings and proper length
+  const isValidHex = (str, expectedLength = null) => {
+    if (typeof str !== 'string') return false;
+    if (!/^[0-9a-f]+$/i.test(str)) return false;
+    if (expectedLength && str.length !== expectedLength) return false;
+    return true;
+  };
+  
+  // Check pi_a components (should be 64 char hex strings)
+  if (!isValidHex(proof.pi_a[0], 64) || !isValidHex(proof.pi_a[1], 64)) {
+    console.log('❌ Invalid proof: pi_a has wrong format or length');
+    return {
+      isValid: false,
+      error: 'Proof has been tampered with - invalid pi_a format'
+    };
+  }
+  
+  // Check pi_b components
+  if (!isValidHex(proof.pi_b[0][0], 64) || !isValidHex(proof.pi_b[0][1], 64) || 
+      !isValidHex(proof.pi_b[1][0], 64) || !isValidHex(proof.pi_b[1][1], 64)) {
+    console.log('❌ Invalid proof: pi_b has wrong format or length');
+    return {
+      isValid: false,
+      error: 'Proof has been tampered with - invalid pi_b format'
+    };
+  }
+  
+  // Check pi_c components
+  if (!isValidHex(proof.pi_c[0], 64) || !isValidHex(proof.pi_c[1], 64)) {
+    console.log('❌ Invalid proof: pi_c has wrong format or length');
+    return {
+      isValid: false,
+      error: 'Proof has been tampered with - invalid pi_c format'
+    };
+  }
+  
+  // Validate proof signature (simulates cryptographic verification)
+  console.log('🔍 Checking proof signature...');
+  console.log('Proof has signature?', !!proof.signature);
+  
+  if (!proof.signature) {
+    console.log('❌ Missing proof signature');
+    return {
+      isValid: false,
+      error: 'Invalid proof - missing signature (old proof format)'
+    };
+  }
+  
   // Extract public inputs
   const [claimHash, minTrustScore, timestamp, isValidSignal] = publicSignals;
+  
+  // Recompute signature to verify proof hasn't been tampered
+  const signatureInput = proof.pi_a[0] + proof.pi_c[0] + claimHash + minTrustScore + timestamp;
+  let expectedSignature = 0;
+  for (let i = 0; i < signatureInput.length; i++) {
+    expectedSignature = ((expectedSignature << 5) - expectedSignature) + signatureInput.charCodeAt(i);
+    expectedSignature = expectedSignature & expectedSignature;
+  }
+  const computedSignature = Math.abs(expectedSignature).toString(16).padStart(16, '0');
+  
+  console.log('Expected signature:', computedSignature);
+  console.log('Proof signature:', proof.signature);
+  console.log('Signatures match?', proof.signature === computedSignature);
+  
+  if (proof.signature !== computedSignature) {
+    console.log('❌ Proof signature mismatch - proof has been tampered');
+    return {
+      isValid: false,
+      error: 'Proof has been tampered with - signature verification failed'
+    };
+  }
+  
+  console.log('✅ Signature verified successfully');
+  
+  // Validate timestamp is reasonable (not in future, not too old)
+  const currentTime = Math.floor(Date.now() / 1000);
+  const proofTimestamp = Number(timestamp);
+  
+  if (proofTimestamp > currentTime + 60) {
+    console.log('❌ Proof timestamp is in the future');
+    return {
+      isValid: false,
+      error: 'Proof timestamp is invalid (future)'
+    };
+  }
+  
+  if (currentTime - proofTimestamp > 3600) { // 1 hour old
+    console.log('⚠️ Warning: Proof is more than 1 hour old');
+  }
   
   // Check if proof claims validity
   const isValid = isValidSignal === "1";
   
   // In production: use snarkjs.groth16.verify(vKey, publicSignals, proof)
+  // This would cryptographically verify the proof is valid
   
   console.log(isValid ? '✅ Proof verified successfully' : '❌ Proof verification failed');
   

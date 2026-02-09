@@ -168,7 +168,6 @@ function VerifierDashboard({ account, contract }) {
               className="btn"
               onClick={async () => {
                 setLoading(true);
-                setZkVerificationResult(null);
                 setMessage(null);
                 try {
                   const proofData = JSON.parse(zkProofInput);
@@ -177,10 +176,35 @@ function VerifierDashboard({ account, contract }) {
                   }
                   const result = await verifyZKProof(proofData.proof, proofData.publicSignals);
                   setZkVerificationResult(result);
+                  
+                  // Log verification result to blockchain (both success and failure)
+                  if (proofData.credentialId) {
+                    try {
+                      console.log(`📝 Logging ${result.isValid ? 'successful' : 'failed'} ZK verification...`);
+                      const tx = await contract.logZKVerification(
+                        proofData.credentialId, 
+                        result.isValid ? 'ZK Proof Verification' : 'Failed ZK Proof Verification',
+                        result.isValid
+                      );
+                      await tx.wait();
+                      console.log(`✅ Verification logged, trust score ${result.isValid ? 'increased (+1)' : 'decreased (-2)'}`);
+                    } catch (logError) {
+                      console.error('Failed to log verification:', logError);
+                    }
+                  }
+                  
                   setMessage({ 
                     type: result.isValid ? 'success' : 'error', 
-                    text: result.isValid ? '✅ Proof verified successfully!' : '❌ Proof verification failed' 
+                    text: result.isValid ? '✅ Proof verified successfully!' : `❌ ${result.error || 'Proof verification failed'}` 
                   });
+                  
+                  // Auto-fill credential ID if present (after render)
+                  if (proofData.credentialId && result.isValid) {
+                    setTimeout(() => {
+                      const credIdInput = document.getElementById('zkLogCredId');
+                      if (credIdInput) credIdInput.value = proofData.credentialId;
+                    }, 100);
+                  }
                 } catch (error) {
                   console.error('ZKP verification error:', error);
                   setMessage({ type: 'error', text: error.message });
@@ -230,11 +254,55 @@ function VerifierDashboard({ account, contract }) {
                         <li>Issuance/expiry dates</li>
                       </ul>
                     </div>
+
+                    <div style={{ marginTop: '1rem' }}>
+                      <label style={{ display: 'block', marginBottom: '0.5rem' }}>Log this verification on blockchain? (Optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Enter credential ID to log"
+                        id="zkLogCredId"
+                        style={{ marginBottom: '0.5rem' }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Purpose (e.g., Travel Clearance)"
+                        id="zkLogPurpose"
+                        style={{ marginBottom: '0.5rem' }}
+                      />
+                      <button
+                        className="btn"
+                        onClick={async () => {
+                          const credId = document.getElementById('zkLogCredId').value;
+                          const purpose = document.getElementById('zkLogPurpose').value;
+                          if (!credId || !purpose) {
+                            alert('Please enter credential ID and purpose');
+                            return;
+                          }
+                          setLoading(true);
+                          try {
+                            const tx = await contract.logZKVerification(credId, purpose, true);
+                            await tx.wait();
+                            setMessage({ type: 'success', text: '✅ ZK verification logged on blockchain' });
+                          } catch (error) {
+                            console.error('Log error:', error);
+                            setMessage({ type: 'error', text: error.message });
+                          } finally {
+                            setLoading(false);
+                          }
+                        }}
+                        disabled={loading}
+                      >
+                        📝 Log Verification
+                      </button>
+                      <p style={{ fontSize: '0.85rem', color: '#666', marginTop: '0.5rem' }}>
+                        Note: Logging creates a blockchain record and updates hospital trust score (+1)
+                      </p>
+                    </div>
                   </div>
                 )}
 
                 <p style={{ marginTop: '1rem', fontSize: '0.85rem', color: '#666' }}>
-                  Verified at: {zkVerificationResult.details.verifiedAt}
+                  {zkVerificationResult.error || `Verified at: ${zkVerificationResult.details?.verifiedAt || 'N/A'}`}
                 </p>
               </div>
             )}

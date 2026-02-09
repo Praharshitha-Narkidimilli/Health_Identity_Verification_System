@@ -31,7 +31,7 @@ contract HealthCredentialSystem {
         uint256 id;
         address walletAddress;
         string name;
-        uint256 trustScore; // 0-100
+        uint256 trustScore; // 0-95
         bool isActive;
         uint256 totalIssued;
         uint256 totalRevoked;
@@ -244,8 +244,11 @@ contract HealthCredentialSystem {
         hospitals[hospitalId].totalRevoked++;
         
         // Decrease trust score for revocation
-        if (hospitals[hospitalId].trustScore > 5) {
+        if (hospitals[hospitalId].trustScore >= 5) {
             hospitals[hospitalId].trustScore -= 5;
+            emit TrustScoreUpdated(hospitalId, hospitals[hospitalId].trustScore);
+        } else {
+            hospitals[hospitalId].trustScore = 0;
             emit TrustScoreUpdated(hospitalId, hospitals[hospitalId].trustScore);
         }
         
@@ -277,13 +280,16 @@ contract HealthCredentialSystem {
         
         Hospital storage hospital = hospitals[cred.hospitalId];
         if (isValid) {
-            if (hospital.trustScore < 100) {
+            if (hospital.trustScore < 95) {
                 hospital.trustScore += 1;
                 emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
             }
         } else {
-            if (hospital.trustScore > 5) {
+            if (hospital.trustScore >= 2) {
                 hospital.trustScore -= 2;
+                emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
+            } else {
+                hospital.trustScore = 0;
                 emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
             }
         }
@@ -302,6 +308,46 @@ contract HealthCredentialSystem {
     }
     
     /**
+     * @notice Log ZK proof verification and update trust score
+     * @param _credentialId Credential that was verified via ZKP
+     * @param _purpose Purpose of verification
+     * @param _isValid Whether the ZK proof was valid
+     */
+    function logZKVerification(uint256 _credentialId, string memory _purpose, bool _isValid)
+        external
+        credentialExists(_credentialId)
+    {
+        Credential storage cred = credentials[_credentialId];
+        
+        // Update trust score based on verification result
+        Hospital storage hospital = hospitals[cred.hospitalId];
+        if (_isValid) {
+            if (hospital.trustScore < 95) {
+                hospital.trustScore += 1;
+                emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
+            }
+        } else {
+            if (hospital.trustScore >= 2) {
+                hospital.trustScore -= 2;
+                emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
+            } else {
+                hospital.trustScore = 0;
+                emit TrustScoreUpdated(cred.hospitalId, hospital.trustScore);
+            }
+        }
+        
+        credentialVerifications[_credentialId].push(VerificationLog({
+            credentialId: _credentialId,
+            verifierAddress: msg.sender,
+            timestamp: block.timestamp,
+            purpose: _purpose,
+            isValid: _isValid
+        }));
+        
+        emit CredentialVerified(_credentialId, msg.sender, _isValid);
+    }
+    
+    /**
      * @notice Submit feedback for a hospital (affects trust score)
      * @param _hospitalId Hospital to rate
      * @param _isPositive Positive or negative feedback
@@ -313,12 +359,17 @@ contract HealthCredentialSystem {
         Hospital storage hospital = hospitals[_hospitalId];
         
         if (_isPositive) {
-            if (hospital.trustScore < 100) {
+            if (hospital.trustScore < 95) {
                 hospital.trustScore += 2;
+                if (hospital.trustScore > 95) {
+                    hospital.trustScore = 95;
+                }
             }
         } else {
-            if (hospital.trustScore > 10) {
+            if (hospital.trustScore >= 3) {
                 hospital.trustScore -= 3;
+            } else {
+                hospital.trustScore = 0;
             }
         }
         

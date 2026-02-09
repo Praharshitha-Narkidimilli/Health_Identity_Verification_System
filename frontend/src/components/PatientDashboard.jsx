@@ -13,7 +13,24 @@ function PatientDashboard({ account, contract }) {
 
   useEffect(() => {
     loadCredentials();
+    loadAllVerifications();
   }, [contract, account]);
+
+  const loadAllVerifications = async () => {
+    try {
+      const credentialIds = await contract.getPatientCredentials(account);
+      let totalVerifications = 0;
+      
+      for (let id of credentialIds) {
+        const logs = await contract.getVerificationLogs(id);
+        totalVerifications += logs.length;
+      }
+      
+      setVerificationLogs({ total: totalVerifications });
+    } catch (error) {
+      console.error('Error loading verifications:', error);
+    }
+  };
 
   const loadCredentials = async () => {
     setLoading(true);
@@ -55,7 +72,7 @@ function PatientDashboard({ account, contract }) {
         purpose: log.purpose,
         isValid: log.isValid
       }));
-      setVerificationLogs(logList);
+      setVerificationLogs({ total: verificationLogs.total || 0, logs: logList });
     } catch (error) {
       console.error('Error loading verification logs:', error);
     }
@@ -139,7 +156,7 @@ function PatientDashboard({ account, contract }) {
         <div className="card">
           <h3>Verifications</h3>
           <div style={{ fontSize: '2rem', fontWeight: 'bold', color: '#ffc107' }}>
-            {verificationLogs.length}
+            {verificationLogs.total || 0}
           </div>
         </div>
       </div>
@@ -234,9 +251,9 @@ function PatientDashboard({ account, contract }) {
           </div>
 
           <div style={{ background: 'white', padding: '1.5rem', borderRadius: '8px' }}>
-            <h4>Verification History ({verificationLogs.length})</h4>
+            <h4>Verification History ({verificationLogs.logs?.length || 0})</h4>
             
-            {verificationLogs.length === 0 ? (
+            {!verificationLogs.logs || verificationLogs.logs.length === 0 ? (
               <p style={{ color: '#666', textAlign: 'center', padding: '1rem' }}>
                 No verifications yet
               </p>
@@ -251,7 +268,7 @@ function PatientDashboard({ account, contract }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {verificationLogs.map((log, index) => (
+                  {verificationLogs.logs.map((log, index) => (
                     <tr key={index}>
                       <td>{formatAddress(log.verifier)}</td>
                       <td>{log.purpose}</td>
@@ -377,10 +394,11 @@ function PatientDashboard({ account, contract }) {
             onClick={() => {
               const proofToCopy = {
                 proof: zkProof.proof,
-                publicSignals: zkProof.publicSignals
+                publicSignals: zkProof.publicSignals,
+                credentialId: selectedCredential.id
               };
               navigator.clipboard.writeText(JSON.stringify(proofToCopy, null, 2));
-              alert('✅ Proof copied to clipboard! Paste it in Verifier Dashboard.');
+              alert(`✅ Proof copied to clipboard!\n\nCredential ID: ${selectedCredential.id}\n\nPaste it in Verifier Dashboard.`);
             }}
             style={{ width: '100%', marginTop: '1rem' }}
           >

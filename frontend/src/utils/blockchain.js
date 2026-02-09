@@ -34,21 +34,61 @@ export const connectWallet = async () => {
     
     // Create provider (ethers v6)
     provider = new BrowserProvider(window.ethereum);
-    signer = await provider.getSigner();
-    const address = await signer.getAddress();
     const network = await provider.getNetwork();
     
-    console.log('✅ Wallet connected:', address);
-    console.log('🌐 Chain ID:', network.chainId);
+    console.log('🌐 Current Chain ID:', network.chainId);
     
-    // Check if on correct network
+    // Check if on correct network, if not, try to switch
     if (Number(network.chainId) !== CHAIN_ID) {
-      throw new Error(`Please switch to Hardhat Local network (Chain ID: ${CHAIN_ID})`);
+      console.log('⚠️ Wrong network detected. Attempting to switch to Hardhat Local...');
+      
+      try {
+        // Try to switch to Hardhat network
+        await window.ethereum.request({
+          method: 'wallet_switchEthereumChain',
+          params: [{ chainId: '0x7a69' }], // 31337 in hex
+        });
+        console.log('✅ Switched to Hardhat Local network');
+      } catch (switchError) {
+        // Network doesn't exist, add it
+        if (switchError.code === 4902) {
+          console.log('📝 Adding Hardhat Local network to MetaMask...');
+          try {
+            await window.ethereum.request({
+              method: 'wallet_addEthereumChain',
+              params: [{
+                chainId: '0x7a69',
+                chainName: 'Hardhat Local',
+                rpcUrls: ['http://127.0.0.1:8545'],
+                nativeCurrency: {
+                  name: 'ETH',
+                  symbol: 'ETH',
+                  decimals: 18
+                }
+              }]
+            });
+            console.log('✅ Hardhat Local network added');
+          } catch (addError) {
+            throw new Error('Failed to add Hardhat Local network to MetaMask');
+          }
+        } else {
+          throw new Error('Failed to switch to Hardhat Local network');
+        }
+      }
+      
+      // Recreate provider after network switch
+      provider = new BrowserProvider(window.ethereum);
     }
+    
+    signer = await provider.getSigner();
+    const address = await signer.getAddress();
+    
+    console.log('✅ Wallet connected:', address);
+    console.log('✅ Chain ID:', CHAIN_ID);
     
     return {
       address,
-      chainId: Number(network.chainId)
+      chainId: CHAIN_ID
     };
   } catch (error) {
     console.error('Wallet connection error:', error);
@@ -59,13 +99,78 @@ export const connectWallet = async () => {
 /**
  * Initialize contract instance
  */
-export const initContract = async (contractAddress, contractABI) => {
-  if (!signer) {
-    throw new Error('Wallet not connected. Call connectWallet() first.');
+export const initContract = async (contractAddress, contractABI, dynamicWallet = null) => {
+  let signerToUse;
+  
+  if (dynamicWallet) {
+    try {
+      // Force MetaMask to be on correct network BEFORE getting wallet client
+      if (window.ethereum) {
+        const currentChainId = await window.ethereum.request({ method: 'eth_chainId' });
+        console.log('🌐 Current MetaMask chain:', currentChainId);
+        
+        if (currentChainId !== '0x7a69') {
+          console.log('⚠️ Switching to Hardhat Local...');
+          try {
+            await window.ethereum.request({
+              method: 'wallet_switchEthereumChain',
+              params: [{ chainId: '0x7a69' }],
+            });
+            console.log('✅ Switched to Hardhat Local');
+            // Wait for network switch to complete
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          } catch (switchError) {
+            if (switchError.code === 4902) {
+              throw new Error('Hardhat Local network not found in MetaMask. Please add it manually.');
+            }
+            throw switchError;
+          }
+        }
+      }
+      
+      // Now get fresh wallet client after network switch
+      const walletClient = await dynamicWallet.getWalletClient();
+      
+      // Use window.ethereum directly instead of Dynamic's wallet client
+      provider = new BrowserProvider(window.ethereum);
+      
+      // Check network
+      const network = await provider.getNetwork();
+      console.log('🌐 Provider network:', network.chainId);
+      
+      if (Number(network.chainId) !== CHAIN_ID) {
+        throw new Error(`Please switch MetaMask to Hardhat Local network (Chain ID: ${CHAIN_ID})`);
+      }
+      
+      signerToUse = await provider.getSigner();
+      console.log('✅ Signer address:', await signerToUse.getAddress());
+    } catch (error) {
+      console.error('❌ Dynamic wallet error:', error);
+      throw error;
+    }
+  } else {
+    if (!signer) {
+      throw new Error('Wallet not connected. Call connectWallet() first.');
+    }
+    signerToUse = signer;
   }
   
-  contract = new Contract(contractAddress, contractABI, signer);
-  console.log('📜 Contract initialized:', contractAddress);
+  contract = new Contract(contractAddress, contractABI, signerToUse);
+  console.log('📜 Contract initialized at:', contractAddress);
+  
+  // Test contract connection
+  try {
+    const code = await provider.getCode(contractAddress);
+    if (code === '0x') {
+      console.error('❌ No contract at address:', contractAddress);
+      throw new Error('Contract not deployed at this address. Run: npm run deploy');
+    }
+    console.log('✅ Contract exists at address');
+  } catch (error) {
+    console.error('❌ Contract check failed:', error);
+    throw error;
+  }
+  
   return contract;
 };
 
@@ -117,35 +222,54 @@ export const onChainChanged = (callback) => {
 /**
  * Get user role from blockchain
  */
-export const getUserRole = async (address) => {
-  if (!contract) {
+export const getUserRole = async (address, contractInstance = null) => {
+  const contractToUse = contractInstance || contract;
+  
+  if (!contractToUse) {
     throw new Error('Contract not initialized');
   }
   
   try {
-    // Check if admin
-    const isAdmin = await contract.isAdmin(address);
+    console.log('=== ROLE CHECK START ===');
+    console.log('🔍 Checking role for:', address);
+    console.log('📜 Contract address:', contractToUse.target);
+    
+    // Check admin address from contract
+    const adminAddress = await contractToUse.admin();
+    console.log('👑 Admin address from contract:', adminAddress);
+    console.log('🔍 Current address:', address);
+    console.log('🔍 Addresses match?', adminAddress.toLowerCase() === address.toLowerCase());
+    
+    // Check if admin (highest priority)
+    const isAdmin = await contractToUse.isAdmin(address);
+    console.log('✅ isAdmin() returned:', isAdmin);
     if (isAdmin) {
+      console.log('=== ROLE: ADMIN ===');
       return 'ADMIN';
     }
     
-    // Check if hospital
-    const isHospital = await contract.isHospital(address);
+    // Check if hospital (second priority)
+    const isHospital = await contractToUse.isHospital(address);
+    console.log('✅ isHospital() returned:', isHospital);
     if (isHospital) {
+      console.log('=== ROLE: HOSPITAL ===');
       return 'HOSPITAL';
     }
     
-    // Check if has credentials (patient)
-    const credentials = await contract.getPatientCredentials(address);
+    // Check if has credentials (patient - third priority)
+    const credentials = await contractToUse.getPatientCredentials(address);
+    console.log('✅ Patient credentials:', credentials);
+    console.log('✅ Credentials count:', credentials.length);
     if (credentials.length > 0) {
+      console.log('=== ROLE: PATIENT ===');
       return 'PATIENT';
     }
     
-    // Default to verifier
+    console.log('=== ROLE: VERIFIER (default) ===');
     return 'VERIFIER';
   } catch (error) {
-    console.error('Error getting user role:', error);
-    return 'UNKNOWN';
+    console.error('❌ Error getting user role:', error);
+    return 'VERIFIER';
   }
 };
 

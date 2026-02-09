@@ -20,9 +20,24 @@ function HospitalDashboard({ account, contract }) {
     
     const interval = setInterval(() => {
       loadHospitalInfo();
-    }, 5000);
+    }, 3000);
+
+    // Listen for TrustScoreUpdated events
+    const handleTrustScoreUpdate = async (hospitalId, newScore, event) => {
+      console.log('🔔 Trust score event:', hospitalId.toString(), newScore.toString());
+      const myHospitalId = await contract.getHospitalIdByAddress(account);
+      if (Number(hospitalId) === Number(myHospitalId)) {
+        console.log('✅ My hospital score updated to:', newScore.toString());
+        await loadHospitalInfo();
+      }
+    };
     
-    return () => clearInterval(interval);
+    contract.on('TrustScoreUpdated', handleTrustScoreUpdate);
+    
+    return () => {
+      clearInterval(interval);
+      contract.off('TrustScoreUpdated', handleTrustScoreUpdate);
+    };
   }, [contract, account]);
 
   const loadHospitalInfo = async () => {

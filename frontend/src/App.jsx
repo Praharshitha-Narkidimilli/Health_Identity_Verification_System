@@ -1,9 +1,8 @@
 import { useState, useEffect } from 'react';
+import { useDynamicContext } from '@dynamic-labs/sdk-react-core';
 import {
-  connectWallet,
   initContract,
   getUserRole,
-  isMetaMaskInstalled,
   formatAddress
 } from './utils/blockchain';
 import AdminDashboard from './components/AdminDashboard';
@@ -13,12 +12,14 @@ import VerifierDashboard from './components/VerifierDashboard';
 import './App.css';
 
 function App() {
+  const { primaryWallet, setShowAuthFlow, user, handleLogOut, authToken } = useDynamicContext();
   const [account, setAccount] = useState(null);
   const [role, setRole] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [contract, setContract] = useState(null);
 
+  // Load contract config on mount
   useEffect(() => {
     const init = async () => {
       try {
@@ -27,6 +28,7 @@ function App() {
         
         window.contractAddress = contractData.address;
         window.contractABI = contractABI.abi;
+        console.log('✅ Contract loaded');
       } catch (err) {
         setError('Contract not deployed. Please run: npm run deploy');
       }
@@ -35,68 +37,72 @@ function App() {
     init();
   }, []);
 
+  // Setup wallet when connected
+  useEffect(() => {
+    const setupWallet = async () => {
+      if (primaryWallet && window.contractAddress && window.contractABI) {
+        try {
+          setLoading(true);
+          setError(null);
+          
+          const address = primaryWallet.address;
+          console.log('✅ Wallet:', address);
+          setAccount(address);
+
+          const contractInstance = await initContract(
+            window.contractAddress,
+            window.contractABI,
+            primaryWallet
+          );
+          setContract(contractInstance);
+
+          const userRole = await getUserRole(address, contractInstance);
+          console.log('✅ Role:', userRole);
+          setRole(userRole);
+        } catch (err) {
+          console.error('Error:', err);
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      } else if (!primaryWallet) {
+        setAccount(null);
+        setRole(null);
+        setContract(null);
+      }
+    };
+
+    setupWallet();
+  }, [primaryWallet, authToken]);
+
+  // Listen for MetaMask account changes - force disconnect and reload
   useEffect(() => {
     if (!window.ethereum) return;
 
     const handleAccountsChanged = async (accounts) => {
-      if (accounts.length === 0) {
-        setAccount(null);
-        setRole(null);
-        setContract(null);
-      } else {
-        const newAccount = accounts[0];
-        setAccount(newAccount);
-        
-        if (window.contractAddress && window.contractABI) {
-          try {
-            const { BrowserProvider, Contract } = await import('ethers');
-            const provider = new BrowserProvider(window.ethereum);
-            const signer = await provider.getSigner();
-            const contractInstance = new Contract(window.contractAddress, window.contractABI, signer);
-            setContract(contractInstance);
-            
-            const userRole = await getUserRole(newAccount);
-            setRole(userRole);
-          } catch (err) {
-            console.error('Error updating account:', err);
-          }
+      console.log('🔄 Account switched to:', accounts[0]);
+      // Force disconnect from Dynamic
+      if (handleLogOut) {
+        try {
+          await handleLogOut();
+        } catch (e) {
+          console.log('Logout error:', e);
         }
       }
+      // Clear state
+      setAccount(null);
+      setRole(null);
+      setContract(null);
+      // Reload
+      setTimeout(() => window.location.reload(), 100);
     };
 
     window.ethereum.on('accountsChanged', handleAccountsChanged);
+    return () => window.ethereum.removeListener('accountsChanged', handleAccountsChanged);
+  }, [handleLogOut]);
 
-    return () => {
-      window.ethereum.removeListener('accountsChanged', handleAccountsChanged);
-    };
-  }, []);
-
-  const handleConnect = async () => {
-    setLoading(true);
-    setError(null);
-    
-    try {
-      if (!isMetaMaskInstalled()) {
-        throw new Error('Please install MetaMask extension');
-      }
-
-      const { address } = await connectWallet();
-      setAccount(address);
-
-      const contractInstance = await initContract(
-        window.contractAddress,
-        window.contractABI
-      );
-      setContract(contractInstance);
-
-      const userRole = await getUserRole(address);
-      setRole(userRole);
-
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+  const handleConnect = () => {
+    setShowAuthFlow(true);
   };
 
   const renderDashboard = () => {
@@ -131,11 +137,10 @@ function App() {
               </div>
             ) : (
               <button 
-                onClick={handleConnect} 
-                disabled={loading}
+                onClick={handleConnect}
                 className="connect-btn"
               >
-                {loading ? 'Connecting...' : '🔗 Connect Wallet'}
+                🔗 Connect Wallet
               </button>
             )}
           </div>
@@ -174,21 +179,20 @@ function App() {
               </div>
 
               <button 
-                onClick={handleConnect} 
-                disabled={loading}
+                onClick={handleConnect}
                 className="connect-btn-large"
               >
-                {loading ? 'Connecting...' : 'Connect MetaMask to Start'}
+                Connect Wallet to Start
               </button>
 
               <div className="instructions">
-                <h4>Setup Instructions:</h4>
-                <ol>
-                  <li>Install MetaMask extension</li>
-                  <li>Add Hardhat Local network (Chain ID: 31337)</li>
-                  <li>Import test account from Hardhat node</li>
-                  <li>Click "Connect MetaMask to Start"</li>
-                </ol>
+                <h4>Supported Wallets:</h4>
+                <ul>
+                  <li>MetaMask</li>
+                  <li>WalletConnect</li>
+                  <li>Coinbase Wallet</li>
+                  <li>Email/Social Login</li>
+                </ul>
               </div>
             </div>
           </div>
